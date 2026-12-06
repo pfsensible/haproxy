@@ -53,6 +53,8 @@ The following modules are currently available:
 
 * [pfsense_haproxy_backend](https://github.com/pfsensible/haproxy/wiki/pfsense_haproxy_backend) for HAProxy backends
 * [pfsense_haproxy_backend_server](https://github.com/pfsensible/haproxy/wiki/pfsense_haproxy_backend_server) for HAProxy backends servers
+* [pfsense_haproxy_frontend](pluins/modules/pfsense_haproxy_frontend.py) for HAProxy frontends
+* [pfsense_haproxy_frontend_server](pluins/modules/pfsense_haproxy_frontend.py) for HAProxy frontend listen addresses
 
 The modules assume that you have already installed the haproxy pfSense package.
 

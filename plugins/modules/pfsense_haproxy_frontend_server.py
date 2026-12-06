@@ -1,87 +1,93 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 
-# Copyright: (c) 2023 Chris Morton, cosmo@cosmo.2y.net
+# Copyright: (c) 2026, Orion Poplawski <orion@nwra.com>
+# Copyright: (c) 2023-2024, Chris Morton <cosmo@cosmo.2y.net>
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 
 from __future__ import absolute_import, division, print_function
-__metaclass__ = type
 
-ANSIBLE_METADATA = {'metadata_version': '1.1',
-                    'status': ['preview'],
-                    'supported_by': 'community'}
+__metaclass__ = type
 
 DOCUMENTATION = """
 ---
 module: pfsense_haproxy_frontend_server
-version_added: "0.6.0"
+version_added: "0.2.0"
 author: Chris Morton (@cosmosified)
-short_description: Manage pfSense haproxy frontend servers
+short_description: Manage pfSense HAProxy frontend listen addresses
 description:
-  - Manage pfSense haproxy servers
-notes:
+  - Add, update, or remove a listen address on an HAProxy frontend in pfSense.
+requirements:
+  - The HAProxy package must be installed on pfSense.
 options:
   frontend:
-    description: The frontend name.
+    description: Name of the frontend that owns the listen address.
     required: true
     type: str
   extaddr:
-    description: The external address [wan_ipv4, lan_ipv4, etc].
+    description:
+      - pfSense listen address selector, such as C(wan_ipv4) or C(lan_ipv4).
+      - Use C(custom) with O(extaddr_custom) to select a custom address.
     required: true
     type: str
   extaddr_port:
-    description: The port
+    description: TCP port of the listen address.
     required: true
-    type: str
+    type: int
   extaddr_ssl:
-    description: Whether this is listening on ssl
-    required: false
+    description:
+      - Enable SSL offloading on this listen address.
+      - If omitted, preserve the existing setting or leave it disabled on a new listener.
+    type: bool
+  extaddr_custom:
+    description: IP address or pfSense alias. Required when O(extaddr=custom).
     type: str
   state:
-    description: State in which to leave the backend server
-    choices: [ "present", "absent" ]
+    description: Whether the listen address should exist.
+    choices: [present, absent]
     default: present
     type: str
 """
 
 EXAMPLES = """
-- name: Add front server ip
-  pfsense_haproxy_frontend_server:
+- name: Configure an HTTPS listen address
+  pfsensible.haproxy.pfsense_haproxy_frontend_server:
     frontend: exchange
     extaddr: wan_ipv4
-    port: 443
-    extaddr_ssl: yes
-    state: present
+    extaddr_port: 443
+    extaddr_ssl: true
 
-- name: Remove frontend ip
-  pfsense_haproxy_backend_server:
-    backend: exchange
-    name: exchange.acme.org
+- name: Remove the listen address
+  pfsensible.haproxy.pfsense_haproxy_frontend_server:
+    frontend: exchange
+    extaddr: wan_ipv4
+    extaddr_port: 443
     state: absent
 """
 
 RETURN = """
 commands:
-    description: the set of commands that would be pushed to the remote device (if pfSense had a CLI)
-    returned: always
-    type: list
-    sample: [
-        "create haproxy_backend_server 'exchange.acme.org' on 'exchange', status='active', address='exchange.acme.org', port=443",
-        "delete haproxy_backend_server 'exchange.acme.org' on 'exchange'"
-    ]
+  description: The pseudo-CLI commands describing changes made to pfSense.
+  returned: always
+  type: list
+  elements: str
+  sample: ["delete haproxy_frontend_server 'wan_ipv4' port 443 on 'exchange'"]
 """
 
 from ansible.module_utils.basic import AnsibleModule
-from ansible_collections.pfsensible.core.plugins.module_utils.haproxy_frontend_server import (
-    PFSenseHaproxyFrontendServerModule,
+from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_frontend_server import (
     HAPROXY_FRONTEND_SERVER_ARGUMENT_SPEC,
+    HAPROXY_FRONTEND_SERVER_REQUIRED_IF,
+    PFSenseHaproxyFrontendServerModule,
 )
 
 
 def main():
     module = AnsibleModule(
         argument_spec=HAPROXY_FRONTEND_SERVER_ARGUMENT_SPEC,
-        supports_check_mode=True)
+        required_if=HAPROXY_FRONTEND_SERVER_REQUIRED_IF,
+        supports_check_mode=True,
+    )
 
     pfmodule = PFSenseHaproxyFrontendServerModule(module)
     pfmodule.run(module.params)

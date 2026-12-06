@@ -1,163 +1,206 @@
 # -*- coding: utf-8 -*-
 
-# Copyright: (c) 2021, Chris Morton, cosmo@cosmo.2y.net
+# Copyright: (c) 2026, Orion Poplawski <orion@nwra.com>
+# Copyright: (c) 2021-2024, Chris Morton <cosmo@cosmo.2y.net>
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 
 from __future__ import absolute_import, division, print_function
+
 __metaclass__ = type
+
 import re
+
 from ansible_collections.pfsensible.core.plugins.module_utils.module_base import PFSenseModuleBase
 
 HAPROXY_FRONTEND_ARGUMENT_SPEC = dict(
-    state=dict(default='present', choices=['present', 'absent']),
-    name=dict(required=True, type='str'),
-    status=dict(required=True, type='str'),
-    desc=dict(required=True, type='str'),
-    type=dict(default='http', choices=['http', 'https']),
-    httpclose=dict(default='http-keep-alive', choices=['http-keep-alive']),
-    backend_serverpool=dict(required=False, type='str'),
-    ssloffloadcert=dict(required=False, type='str'),
-    ssloffloadcert_type_search=dict(default='descr', type='str'),
-    ssloffloadacl_an=dict(required=False, type='str'),
-    max_connections=dict(default=100, type='int'),
-    addhttp_https_redirect=dict(required=False, type='bool')
+    state=dict(type='str', default='present', choices=['present', 'absent']),
+    name=dict(type='str', required=True),
+    status=dict(type='str', choices=['active', 'disabled']),
+    desc=dict(type='str'),
+    type=dict(type='str', choices=['http', 'https', 'tcp']),
+    httpclose=dict(type='str', choices=['http-keep-alive', 'httpclose', 'http-server-close']),
+    backend_serverpool=dict(type='str'),
+    ssloffloadcert=dict(type='str'),
+    ssloffloadcert_type_search=dict(type='str', default='descr', choices=['descr', 'refid', 'type']),
+    ssloffloadacl_an=dict(type='bool'),
+    max_connections=dict(type='int'),
+    addhttp_https_redirect=dict(type='bool'),
 )
 
+HAPROXY_FRONTEND_CREATE_DEFAULTS = dict(type='http', httpclose='http-keep-alive', max_connections='100')
 
-class PFSenseHaproxyFrontendModule(PFSenseModuleBase):
-    """ module managing pfsense haproxy frontends """
+HAPROXY_RELOAD = '''global $d_haproxyconfdirty_path;
+require_once("haproxy/haproxy.inc");
+touch($d_haproxyconfdirty_path);
+if (!haproxy_check_and_run($savemsg, true)) {
+    fwrite(STDERR, strip_tags($savemsg) . PHP_EOL);
+    exit(1);
+}
+unlink_if_exists($d_haproxyconfdirty_path);'''
+
+REDIRECT_ACTION = 'http-request_redirect'
+REDIRECT_RULE_FIELD = 'http-request_redirectrule'
+REDIRECT_RULE = 'scheme https'
+
+
+def validate_frontend_name(module, name):
+    """Validate a pfSense HAProxy frontend name."""
+    if not re.fullmatch(r'[a-zA-Z0-9._-]+', name):
+        module.fail_json(msg="The frontend name must contain only letters, digits, periods, underscores, or hyphens.")
+
+
+class PFSenseHaproxyFrontendConfigModule(PFSenseModuleBase):
+    """Shared configuration handling for frontends and their listeners."""
+
+    def __init__(self, module, pfsense=None, **kwargs):
+        super().__init__(module, pfsense, update_php=HAPROXY_RELOAD, **kwargs)
+        self.haproxy = self.pfsense.root.find('installedpackages/haproxy')
+        if self.haproxy is None:
+            self.module.fail_json(msg='Unable to find HAProxy configuration. Is the HAProxy package installed?')
+
+        self.frontends = self.haproxy.find('ha_backends')
+        self.node = 'item'
+
+    def find_frontend(self, name):
+        """Find the named frontend if it exists."""
+        if self.frontends is None:
+            return None
+        return self.pfsense.find_elt(self.node, name, search_field='name', root_elt=self.frontends)
+
+    def _update(self):
+        rc, stdout, stderr = super()._update()
+        if rc:
+            self.module.fail_json(
+                msg='Saved the pfSense configuration, but HAProxy failed to reload.',
+                changed=True, stdout=stdout, stderr=stderr,
+            )
+        return rc, stdout, stderr
+
+
+class PFSenseHaproxyFrontendModule(PFSenseHaproxyFrontendConfigModule):
+    """Manage HAProxy frontends."""
 
     @staticmethod
     def get_argument_spec():
-        """ return argument spec """
         return HAPROXY_FRONTEND_ARGUMENT_SPEC
 
-    ##############################
-    # init
-    #
     def __init__(self, module, pfsense=None):
-        super(PFSenseHaproxyFrontendModule, self).__init__(module, pfsense)
-        self.name = "pfsense_haproxy_frontend"
-        self.obj = dict()
-
-        pkgs_elt = self.pfsense.get_element('installedpackages')
-        self.haproxy = pkgs_elt.find('haproxy') if pkgs_elt is not None else None
-        self.root_elt = self.haproxy.find('ha_backends') if self.haproxy is not None else None
-        if self.root_elt is None:
-            self.module.fail_json(msg='Unable to find frontends (ha_backends) XML configuration entry. Are you sure haproxy is installed ?')
-
-        self.servers = None
-
-    ##############################
-    # params processing
-    #
-    def _params_to_obj(self):
-        """ return a frontend dict from module params """
-        params = self.params
-
-        obj = dict()
-        obj['name'] = self.params['name']
-        if self.params['state'] == 'present':
-            self._get_ansible_param(obj, 'desc')
-            self._get_ansible_param(obj, 'type')
-            self._get_ansible_param(obj, 'status')
-            self._get_ansible_param(obj, 'httpclose')
-            self._get_ansible_param(obj, 'backend_serverpool')
-            self._get_ansible_param(obj, 'max_connections')
-            
-            if 'ssloffloadcert' in params and params['ssloffloadcert'] is not None and params['ssloffloadcert'] != '':
-                search_field_type='type'
-                if 'ssloffloadcert_type_search' in params and params['ssloffloadcert_type_search'] is not None and params['ssloffloadcert_type_search'] != '':
-                    search_field_type = params['ssloffloadcert_type_search']
-
-                cert_elt = self.pfsense.find_cert_elt(params['ssloffloadcert'], search_field=search_field_type)
-                if cert_elt is None:
-                    self.module.fail_json(msg='%s is not a valid certificate ' % (params['ssloffloadcert']))
-                obj['ssloffloadcert'] = cert_elt.find('refid').text
-
-            self._get_ansible_param(obj, 'ssloffloadacl_an')
-            
-            #check for redirect
-            if 'addhttp_https_redirect' in params and params['addhttp_https_redirect'] is not None and params['addhttp_https_redirect'] != '' and params['addhttp_https_redirect']:
-                #add redirect rules
-                aval = dict()
-                val = dict()
-                val['action'] = 'http-request_redirect'
-                val['http-request_redirectrule'] = 'scheme https'
-                aval['item'] = val
-                obj['a_actionitems'] = aval
-                
-
-        return obj
+        super().__init__(
+            module,
+            pfsense,
+            name='pfsense_haproxy_frontend',
+            key='name',
+            map_param=[('desc', 'descr')],
+            bool_values={'ssloffloadacl_an': (None, 'yes')},
+            create_default=HAPROXY_FRONTEND_CREATE_DEFAULTS,
+        )
+        self.root_elt = self.frontends
 
     def _validate_params(self):
-        """ do some extra checks on input parameters """
-        # check name
-        if re.search(r'[^a-zA-Z0-9\.\-_]', self.params['name']) is not None:
-            self.module.fail_json(msg="The field 'name' contains invalid characters.")
+        params = self.params
+        validate_frontend_name(self.module, params['name'])
+        if params['state'] == 'absent':
+            return
 
-    ##############################
-    # XML processing
-    #
-    def _create_target(self):
-        """ create the XML target_elt """
-        server_elt = self.pfsense.new_element('item')
-        return server_elt
-        
+        if params.get('max_connections') is not None and params['max_connections'] < 0:
+            self.module.fail_json(msg='max_connections must be nonnegative.')
+        if params.get('addhttp_https_redirect'):
+            frontend_type = params.get('type')
+            if frontend_type is None:
+                self.target_elt = self.find_frontend(params['name'])
+                frontend_type = self.target_elt.findtext('type') if self.target_elt is not None else self.create_default['type']
+            if frontend_type != 'http':
+                self.module.fail_json(msg='addhttp_https_redirect requires an HTTP frontend (type=http).')
+
+        backend = params.get('backend_serverpool')
+        if backend and not any(item.findtext('name') == backend for item in self.haproxy.findall('ha_pools/item')):
+            self.module.fail_json(msg=f'The HAProxy backend {backend!r} does not exist.')
+
+    def _params_to_obj(self):
+        obj = super()._params_to_obj()
+        obj.pop('ssloffloadcert_type_search', None)
+        obj.pop('addhttp_https_redirect', None)
+        cert_name = obj.get('ssloffloadcert')
+        if cert_name:
+            field = self.params['ssloffloadcert_type_search']
+            certificates = [cert for cert in self.pfsense.root.findall('cert') if cert.findtext(field) == cert_name]
+            if len(certificates) > 1:
+                self.module.fail_json(msg=f'Multiple certificates match {field}={cert_name!r}. Specify the certificate refid instead.')
+            refid = certificates[0].findtext('refid') if certificates else None
+            if not refid:
+                self.module.fail_json(msg=f'No certificate with a refid matches {field}={cert_name!r}.')
+            obj['ssloffloadcert'] = refid
+        return obj
+
     def _find_target(self):
-        """ find the XML target_elt """
-        for item_elt in self.root_elt:
-            if item_elt.tag != 'item':
-                continue
-            name_elt = item_elt.find('name')
-            if name_elt is not None and name_elt.text == self.obj['name']:
-                return item_elt
-        return None
+        return self.find_frontend(self.obj['name'])
 
-    def _get_next_id(self):
-        """ get next free haproxy id  """
-        max_id = 99
-        id_elts = self.haproxy.findall('.//id')
-        for id_elt in id_elts:
-            if id_elt.text is None:
-                continue
-            ha_id = int(id_elt.text)
-            if ha_id > max_id:
-                max_id = ha_id
-        return str(max_id + 1)
+    def _create_target(self):
+        missing = [param for param in ('status', 'desc') if self.params.get(param) is None]
+        if missing:
+            self.module.fail_json(msg=f"Required when creating a frontend: {', '.join(missing)}.")
+        return super()._create_target()
 
-    ##############################
-    # run
-    #
-    def _update(self):
-        """ make the target pfsense reload haproxy """
-        return self.pfsense.phpshell('''require_once("haproxy/haproxy.inc");
-$result = haproxy_check_and_run($savemsg, true); if ($result) unlink_if_exists($d_haproxyconfdirty_path);''')
+    def _copy_and_add_target(self):
+        if self.root_elt is None:
+            self.root_elt = self.pfsense.get_element('ha_backends', root_elt=self.haproxy, create_node=True)
+            self.frontends = self.root_elt
+        super()._copy_and_add_target()
+        self._sync_redirect()
+        self.diff['after'] = self.pfsense.element_to_dict(self.target_elt)
 
-    ##############################
-    # Logging
-    #
+    def _copy_and_update_target(self):
+        before, changed = super()._copy_and_update_target()
+        if self._sync_redirect():
+            self.diff['after'] = self.pfsense.element_to_dict(self.target_elt)
+            changed = True
+        return before, changed
+
+    @staticmethod
+    def _is_redirect(item):
+        return (
+            item.findtext('action') == REDIRECT_ACTION
+            and item.findtext(REDIRECT_RULE_FIELD) == REDIRECT_RULE
+            and not item.findtext('acl')
+        )
+
+    def _sync_redirect(self):
+        enabled = self.params.get('addhttp_https_redirect')
+        if enabled is None:
+            return False
+
+        actions = self.target_elt.find('a_actionitems')
+        matches = [item for item in actions.findall('item') if self._is_redirect(item)] if actions is not None else []
+        if enabled and not matches:
+            actions = self.pfsense.get_element('a_actionitems', root_elt=self.target_elt, create_node=True)
+            item = self.pfsense.new_element('item')
+            self.pfsense.copy_dict_to_element({'action': REDIRECT_ACTION, REDIRECT_RULE_FIELD: REDIRECT_RULE}, item)
+            actions.append(item)
+            return True
+        if not enabled and matches:
+            for item in matches:
+                actions.remove(item)
+            if not len(actions):
+                self.target_elt.remove(actions)
+            return True
+        return False
+
     def _log_fields(self, before=None):
-        """ generate pseudo-CLI command fields parameters to create an obj """
+        after = self.diff['after']
         values = ''
-        if before is None:
-            values += self.format_cli_field(self.params, 'desc')
-            values += self.format_cli_field(self.params, 'type')
-            values += self.format_cli_field(self.params, 'httpclose')
-            values += self.format_cli_field(self.params, 'backend_serverpool')
-            values += self.format_cli_field(self.params, 'ssloffloadcert') 
-            values += self.format_cli_field(self.params, 'ssloffloadacl_an')
-            values += self.format_cli_field(self.params, 'max_connections')
-        else:
-            values += self.format_updated_cli_field(self.obj, before, 'desc', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'type', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'httpclose', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'backend_serverpool', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'ssloffloadcert', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'ssloffloadacl_an', add_comma=(values))
-            values += self.format_updated_cli_field(self.obj, before, 'max_connections', add_comma=(values))
+        for param in self.argument_spec:
+            if param in ('state', 'name', 'ssloffloadcert_type_search', 'addhttp_https_redirect'):
+                continue
+            field = 'descr' if param == 'desc' else param
+            formatter = self.fvalue_bool if self.argument_spec[param]['type'] == 'bool' else None
+            if before is None:
+                values += self.format_cli_field(after, field, fname=param, fvalue=formatter)
+            else:
+                values += self.format_updated_cli_field(after, before, field, fname=param, fvalue=formatter, add_comma=bool(values))
+        if self.params.get('addhttp_https_redirect') is not None:
+            # Compare the action lists so a scalar-only update doesn't log a redirect change.
+            if before is None or after.get('a_actionitems') != before.get('a_actionitems'):
+                values += self.format_cli_field(
+                    self.params, 'addhttp_https_redirect', fvalue=self.fvalue_bool, add_comma=before is None or bool(values),
+                )
         return values
-
-    def _get_obj_name(self):
-        """ return obj's name """
-        return "'{0}'".format(self.obj['name'])
