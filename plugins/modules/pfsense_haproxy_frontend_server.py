@@ -20,19 +20,21 @@ description:
 requirements:
   - The HAProxy package must be installed on pfSense.
 options:
+  name:
+    description:
+      - Listener name in the form C(frontend/extaddr/port) or C(frontend/custom/port/address) for a custom address.
+      - Supply this option by itself to identify a listener, or use O(frontend), O(extaddr), and O(extaddr_port) together.
+    type: str
   frontend:
-    description: Name of the frontend that owns the listen address.
-    required: true
+    description: Name of the frontend that owns the listen address. Required with O(extaddr) and O(extaddr_port) when O(name) is omitted.
     type: str
   extaddr:
     description:
       - pfSense listen address selector, such as C(wan_ipv4) or C(lan_ipv4).
       - Use C(custom) with O(extaddr_custom) to select a custom address.
-    required: true
     type: str
   extaddr_port:
     description: TCP port of the listen address.
-    required: true
     type: int
   extaddr_ssl:
     description:
@@ -59,9 +61,7 @@ EXAMPLES = """
 
 - name: Remove the listen address
   pfsensible.haproxy.pfsense_haproxy_frontend_server:
-    frontend: exchange
-    extaddr: wan_ipv4
-    extaddr_port: 443
+    name: exchange/wan_ipv4/443
     state: absent
 """
 
@@ -77,6 +77,7 @@ commands:
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_frontend_server import (
     HAPROXY_FRONTEND_SERVER_ARGUMENT_SPEC,
+    HAPROXY_FRONTEND_SERVER_MUTUALLY_EXCLUSIVE,
     HAPROXY_FRONTEND_SERVER_REQUIRED_IF,
     PFSenseHaproxyFrontendServerModule,
 )
@@ -85,7 +86,10 @@ from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_fronten
 def main():
     module = AnsibleModule(
         argument_spec=HAPROXY_FRONTEND_SERVER_ARGUMENT_SPEC,
+        mutually_exclusive=HAPROXY_FRONTEND_SERVER_MUTUALLY_EXCLUSIVE,
         required_if=HAPROXY_FRONTEND_SERVER_REQUIRED_IF,
+        required_one_of=[['name', 'frontend']],
+        required_together=[['frontend', 'extaddr', 'extaddr_port']],
         supports_check_mode=True,
     )
 

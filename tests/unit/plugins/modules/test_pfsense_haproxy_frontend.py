@@ -141,8 +141,25 @@ class TestHaproxyFrontend(ModuleTestCase):
         args = dict(frontend='public', extaddr='custom', extaddr_port=443)
         self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='192.0.2.1', **args)['changed'])
         self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='192.0.2.2', **args)['changed'])
-        self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='192.0.2.1', state='absent', **args)['changed'])
+        self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, name='public/custom/443/192.0.2.1', state='absent')['changed'])
         self.assertEqual([item.text for item in self.public.findall('a_extaddr/item/extaddr_custom')], ['192.0.2.2'])
+
+    def test_listener_can_be_removed_by_name_alone(self):
+        args = dict(name='public/wan_ipv4/443', state='absent')
+        self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, **args)['changed'])
+        self.assertIsNone(self.public.find('a_extaddr'))
+        self.assertFalse(self.run_module(pfsense_haproxy_frontend_server, **args)['changed'])
+
+    def test_listener_rejects_ambiguous_or_incomplete_arguments(self):
+        for params in (
+            dict(name='public/wan_ipv4'),
+            dict(name='public/custom/443'),
+            dict(name='public/wan_ipv4/443', frontend='public', extaddr='wan_ipv4', extaddr_port=443),
+            dict(frontend='public', extaddr='wan_ipv4'),
+        ):
+            with self.subTest(params=params):
+                self.run_module(pfsense_haproxy_frontend_server, failed=True, state='absent', **params)
+        self.config.write_config.assert_not_called()
 
     def test_listener_check_mode_does_not_write_or_reload(self):
         args = dict(frontend='public', extaddr='lan_ipv4', extaddr_port=80)

@@ -22,8 +22,9 @@ description:
 notes:
 options:
   backend:
-    description: The backend name.
-    required: true
+    description:
+      - The backend name. Required when O(state=present).
+      - For O(state=absent), omit it to look up a server with a unique O(name) across all backends.
     type: str
   name:
     description: The server name.
@@ -115,7 +116,6 @@ EXAMPLES = """
 
 - name: Remove backend server
   pfsense_haproxy_backend_server:
-    backend: exchange
     name: exchange.acme.org
     state: absent
 """
@@ -136,6 +136,7 @@ from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_backend
     PFSenseHaproxyBackendServerModule,
     HAPROXY_BACKEND_SERVER_ARGUMENT_SPEC,
     HAPROXY_BACKEND_SERVER_MUTUALLY_EXCLUSIVE,
+    HAPROXY_BACKEND_SERVER_REQUIRED_IF,
 )
 
 
@@ -143,6 +144,7 @@ def main():
     module = AnsibleModule(
         argument_spec=HAPROXY_BACKEND_SERVER_ARGUMENT_SPEC,
         mutually_exclusive=HAPROXY_BACKEND_SERVER_MUTUALLY_EXCLUSIVE,
+        required_if=HAPROXY_BACKEND_SERVER_REQUIRED_IF,
         supports_check_mode=True)
 
     pfmodule = PFSenseHaproxyBackendServerModule(module)

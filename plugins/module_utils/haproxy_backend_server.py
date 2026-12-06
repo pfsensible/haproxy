@@ -10,7 +10,7 @@ from ansible_collections.pfsensible.core.plugins.module_utils.module_base import
 
 HAPROXY_BACKEND_SERVER_ARGUMENT_SPEC = dict(
     state=dict(default='present', choices=['present', 'absent']),
-    backend=dict(required=True, type='str'),
+    backend=dict(type='str'),
     name=dict(required=True, type='str'),
     mode=dict(default='active', choices=['active', 'backup', 'disabled', 'inactive']),
     forwardto=dict(required=False, type='str'),
@@ -35,6 +35,10 @@ HAPROXY_BACKEND_SERVER_MUTUALLY_EXCLUSIVE = [
     ['forwardto', 'port'],
 ]
 
+HAPROXY_BACKEND_SERVER_REQUIRED_IF = [
+    ['state', 'present', ['backend']],
+]
+
 
 class PFSenseHaproxyBackendServerModule(PFSenseModuleBase):
     """ module managing pfsense haproxy backend servers """
@@ -55,8 +59,7 @@ class PFSenseHaproxyBackendServerModule(PFSenseModuleBase):
 
         pkgs_elt = self.pfsense.get_element('installedpackages')
         self.haproxy = pkgs_elt.find('haproxy') if pkgs_elt is not None else None
-        self.backends = self.haproxy.find('ha_pools') if self.haproxy is not None else None
-        if self.backends is None:
+        if self.haproxy is None:
             self.module.fail_json(msg='Unable to find backends XML configuration entry. Are you sure haproxy is installed ?')
 
         self.backend = None
@@ -118,16 +121,21 @@ class PFSenseHaproxyBackendServerModule(PFSenseModuleBase):
         if len(params['name']) < 2:
             self.module.fail_json(msg="The field 'name' must be at least 2 characters")
 
+        if params['state'] == 'absent' and params.get('backend') is None:
+            self.backend = None
+            self.root_elt = None
+            return
+
         self.backend = self._find_backend(params['backend'])
         if self.backend is None:
             self.module.fail_json(msg="The backend named '{0}' does not exist".format(params['backend']))
 
         self.root_elt = self.backend.find('ha_servers')
-        if self.root_elt is None:
+        if self.root_elt is None and params['state'] == 'present':
             self.root_elt = self.pfsense.new_element('ha_servers')
             self.backend.append(self.root_elt)
 
-        if 'forwardto' in params and params['forwardto'] is not None:
+        if params['state'] == 'present' and params.get('forwardto') is not None:
             frontend_elt = None
             frontends = self.haproxy.find('ha_backends')
             for item_elt in frontends:
@@ -151,9 +159,7 @@ class PFSenseHaproxyBackendServerModule(PFSenseModuleBase):
 
     def _find_backend(self, name):
         """ return the target backend_elt if found """
-        for item_elt in self.backends:
-            if item_elt.tag != 'item':
-                continue
+        for item_elt in self.haproxy.findall('ha_pools/item'):
             name_elt = item_elt.find('name')
             if name_elt is not None and name_elt.text == name:
                 return item_elt
@@ -161,13 +167,21 @@ class PFSenseHaproxyBackendServerModule(PFSenseModuleBase):
 
     def _find_target(self):
         """ find the XML target_elt """
-        for item_elt in self.root_elt:
-            if item_elt.tag != 'item':
-                continue
-            name_elt = item_elt.find('name')
-            if name_elt is not None and name_elt.text == self.obj['name']:
-                return item_elt
-        return None
+        backends = [self.backend] if self.backend is not None else self.haproxy.findall('ha_pools/item')
+        matches = [
+            (backend, item) for backend in backends for item in backend.findall('ha_servers/item')
+            if item.findtext('name') == self.obj['name']
+        ]
+        if not matches:
+            return None
+        if len(matches) > 1:
+            message = f"Multiple HAProxy backend servers are named {self.obj['name']!r}."
+            if self.backend is None:
+                message += ' Specify backend to select one.'
+            self.module.fail_json(msg=message)
+        self.backend, target = matches[0]
+        self.root_elt = self.backend.find('ha_servers')
+        return target
 
     @staticmethod
     def _get_params_to_remove():
@@ -224,7 +238,7 @@ $result = haproxy_check_and_run($savemsg, true); if ($result) unlink_if_exists($
 
     def _get_obj_name(self):
         """ return obj's name """
-        return "'{0}' on '{1}'".format(self.obj['name'], self.params['backend'])
+        return "'{0}' on '{1}'".format(self.obj['name'], self.backend.findtext('name'))
 
     def _log_fields(self, before=None):
         """ generate pseudo-CLI command fields parameters to create an obj """

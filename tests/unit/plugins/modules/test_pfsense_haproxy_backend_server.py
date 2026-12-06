@@ -13,6 +13,9 @@ if sys.version_info < (2, 7):
 from ansible_collections.pfsensible.haproxy.plugins.modules import pfsense_haproxy_backend_server
 from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_backend_server import PFSenseHaproxyBackendServerModule
 from ansible_collections.pfsensible.core.tests.unit.plugins.modules.pfsense_module import TestPFSenseModule
+from ansible_collections.pfsensible.core.tests.unit.plugins.modules import pfsense_module
+from ansible_collections.community.internal_test_tools.tests.unit.plugins.modules.utils import set_module_args
+from unittest.mock import patch
 
 
 class TestPFSenseHaproxyBackendServerModule(TestPFSenseModule):
@@ -167,6 +170,24 @@ class TestPFSenseHaproxyBackendServerModule(TestPFSenseModule):
         server = dict(backend='test-backend', name='exchange.acme.org')
         command = "delete haproxy_backend_server 'exchange.acme.org' on 'test-backend'"
         self.do_module_test(server, delete=True, command=command)
+
+    def test_haproxy_backend_server_delete_by_name(self):
+        with set_module_args(dict(name='exchange.acme.org', state='absent')):
+            self.execute_module(changed=True, commands=["delete haproxy_backend_server 'exchange.acme.org' on 'test-backend'"])
+        self.assertTrue(self.load_xml_result())
+        self.assertIsNone(self.get_target_elt(dict(name='exchange.acme.org', backend='test-backend'), absent=True))
+
+    def test_haproxy_backend_server_delete_rejects_ambiguous_name(self):
+        original = pfsense_module.load_fixture(self.get_config_file())
+        extra_backend = '<item><name>other-backend</name><ha_servers><item><name>exchange.acme.org</name></item></ha_servers></item>'
+        config = original.replace('</ha_pools>', extra_backend + '</ha_pools>')
+        with patch.object(pfsense_module, 'load_fixture', return_value=config):
+            with set_module_args(dict(name='exchange.acme.org', state='absent')):
+                self.execute_module(
+                    failed=True,
+                    msg="Multiple HAProxy backend servers are named 'exchange.acme.org'. Specify backend to select one.",
+                )
+        self.assertFalse(self.load_xml_result())
 
     def test_haproxy_backend_server_update_noop(self):
         """ test not updating a backend server """

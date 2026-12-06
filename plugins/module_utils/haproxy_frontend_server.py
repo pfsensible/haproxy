@@ -15,15 +15,21 @@ from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_fronten
 
 HAPROXY_FRONTEND_SERVER_ARGUMENT_SPEC = dict(
     state=dict(type='str', default='present', choices=['present', 'absent']),
-    frontend=dict(type='str', required=True),
-    extaddr=dict(type='str', required=True),
-    extaddr_port=dict(type='int', required=True),
+    name=dict(type='str'),
+    frontend=dict(type='str'),
+    extaddr=dict(type='str'),
+    extaddr_port=dict(type='int'),
     extaddr_ssl=dict(type='bool'),
     extaddr_custom=dict(type='str'),
 )
 
 HAPROXY_FRONTEND_SERVER_REQUIRED_IF = [
     ['extaddr', 'custom', ['extaddr_custom']],
+]
+
+HAPROXY_FRONTEND_SERVER_MUTUALLY_EXCLUSIVE = [
+    ['name', 'frontend'],
+    ['name', 'extaddr_custom'],
 ]
 
 
@@ -45,6 +51,18 @@ class PFSenseHaproxyFrontendServerModule(PFSenseHaproxyFrontendConfigModule):
         self.frontend = None
 
     def _validate_params(self):
+        name = self.params.get('name')
+        if name is not None:
+            try:
+                frontend, address, port, *custom_address = name.split('/', 3)
+                port = int(port)
+            except ValueError:
+                self.module.fail_json(msg='name must use frontend/extaddr/port or frontend/custom/port/address.')
+            self.params = dict(
+                self.params, frontend=frontend, extaddr=address, extaddr_port=port,
+                extaddr_custom=custom_address[0] if custom_address else None,
+            )
+
         params = self.params
         validate_frontend_name(self.module, params['frontend'])
         if not params['extaddr'].strip():
@@ -52,8 +70,8 @@ class PFSenseHaproxyFrontendServerModule(PFSenseHaproxyFrontendConfigModule):
         if not 1 <= params['extaddr_port'] <= 65535:
             self.module.fail_json(msg='extaddr_port must be between 1 and 65535.')
         if params['extaddr'] == 'custom':
-            if not params['extaddr_custom'].strip():
-                self.module.fail_json(msg='extaddr_custom must be nonempty.')
+            if not (params.get('extaddr_custom') or '').strip():
+                self.module.fail_json(msg='A custom listener requires a custom address.')
         elif params.get('extaddr_custom') is not None:
             self.module.fail_json(msg='extaddr_custom requires extaddr=custom.')
 
@@ -65,6 +83,7 @@ class PFSenseHaproxyFrontendServerModule(PFSenseHaproxyFrontendConfigModule):
     def _params_to_obj(self):
         obj = super()._params_to_obj()
         obj.pop('frontend', None)
+        obj.pop('name', None)
         return obj
 
     def _find_target(self):
