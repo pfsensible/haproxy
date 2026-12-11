@@ -144,6 +144,19 @@ class TestHaproxyFrontend(ModuleTestCase):
         self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, name='public/custom/443/192.0.2.1', state='absent')['changed'])
         self.assertEqual([item.text for item in self.public.findall('a_extaddr/item/extaddr_custom')], ['192.0.2.2'])
 
+    def test_listener_matches_equivalent_ipv6_addresses(self):
+        args = dict(frontend='public', extaddr='custom', extaddr_port=443)
+        self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='2001:0DB8::1', **args)['changed'])
+        self.assertFalse(self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='2001:db8::1', **args)['changed'])
+        result = self.run_module(pfsense_haproxy_frontend_server, extaddr_custom='2001:db8::1', extaddr_ssl=True, **args)
+        self.assertTrue(result['changed'])
+        self.assertEqual(
+            [item.text for item in self.public.findall('a_extaddr/item/extaddr_custom')],
+            ['2001:0DB8::1'],
+        )
+        self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, name='public/custom/443/2001:db8::1', state='absent')['changed'])
+        self.assertFalse(self.public.findall('a_extaddr/item/extaddr_custom'))
+
     def test_listener_can_be_removed_by_name_alone(self):
         args = dict(name='public/wan_ipv4/443', state='absent')
         self.assertTrue(self.run_module(pfsense_haproxy_frontend_server, **args)['changed'])
