@@ -8,6 +8,8 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
+from ipaddress import IPv6Address
+
 from ansible_collections.pfsensible.haproxy.plugins.module_utils.haproxy_frontend import (
     PFSenseHaproxyFrontendConfigModule,
     validate_frontend_name,
@@ -31,6 +33,15 @@ HAPROXY_FRONTEND_SERVER_MUTUALLY_EXCLUSIVE = [
     ['name', 'frontend'],
     ['name', 'extaddr_custom'],
 ]
+
+
+def same_custom_address(saved, requested):
+    if saved == requested:
+        return True
+    try:
+        return IPv6Address(saved) == IPv6Address(requested)
+    except ValueError:
+        return False
 
 
 class PFSenseHaproxyFrontendServerModule(PFSenseHaproxyFrontendConfigModule):
@@ -96,11 +107,16 @@ class PFSenseHaproxyFrontendServerModule(PFSenseHaproxyFrontendConfigModule):
             item for item in self.root_elt.findall(self.node)
             if item.findtext('extaddr') == address
             and item.findtext('extaddr_port') == port
-            and (address != 'custom' or item.findtext('extaddr_custom') == params['extaddr_custom'])
+            and (address != 'custom' or same_custom_address(item.findtext('extaddr_custom'), params['extaddr_custom']))
         ]
         if len(matches) > 1:
             self.module.fail_json(msg=f'Multiple HAProxy listeners match {self._get_obj_name()}.')
         return matches[0] if matches else None
+
+    def _copy_and_update_target(self):
+        if self.params['extaddr'] == 'custom':
+            self.obj['extaddr_custom'] = self.target_elt.findtext('extaddr_custom')
+        return super()._copy_and_update_target()
 
     def _copy_and_add_target(self):
         if self.root_elt is None:
