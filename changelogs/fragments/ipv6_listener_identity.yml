@@ -1,2 +1,0 @@
-bugfixes:
-  - Match equivalent IPv6 spellings when managing custom frontend listeners.

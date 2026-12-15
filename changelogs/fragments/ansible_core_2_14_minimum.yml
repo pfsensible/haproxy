@@ -1,2 +1,0 @@
-breaking_changes:
-  - pfsensible.haproxy now requires ansible-core 2.14 or later.

@@ -1,0 +1,32 @@
+ancestor: null
+releases:
+  0.2.0:
+    changes:
+      breaking_changes:
+      - pfsensible.haproxy now requires ansible-core 2.14 or later.
+      bugfixes:
+      - Match equivalent IPv6 spellings when managing custom frontend listeners.
+      minor_changes:
+      - Update example for pfsense_haproxy_backend httpcheck_method to use OPTION
+        instead of invalid HTTP.
+    fragments:
+    - ansible_core_2_14_minimum.yml
+    - httpcheck_method.yml
+    - ipv6_listener_identity.yml
+    modules:
+    - description: Manage pfSense HAProxy frontends
+      name: pfsense_haproxy_frontend
+      namespace: ''
+    - description: Manage pfSense HAProxy frontend listen addresses
+      name: pfsense_haproxy_frontend_server
+      namespace: ''
+    release_date: '2026-12-14'
+  0.1.0:
+    modules:
+    - description: Manage pfSense HAProxy backends
+      name: pfsense_haproxy_backend
+      namespace: ''
+    - description: Manage pfSense HAProxy backend servers
+      name: pfsense_haproxy_backend_server
+      namespace: ''
+    release_date: '2024-01-15'

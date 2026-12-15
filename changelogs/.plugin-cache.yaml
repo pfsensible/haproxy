@@ -1,0 +1,39 @@
+objects:
+  role: {}
+plugins:
+  become: {}
+  cache: {}
+  callback: {}
+  cliconf: {}
+  connection: {}
+  filter: {}
+  httpapi: {}
+  inventory: {}
+  lookup: {}
+  module:
+    pfsense_haproxy_backend:
+      description: Manage pfSense HAProxy backends
+      name: pfsense_haproxy_backend
+      namespace: ''
+      version_added: 0.1.0
+    pfsense_haproxy_backend_server:
+      description: Manage pfSense haproxy backend servers
+      name: pfsense_haproxy_backend_server
+      namespace: ''
+      version_added: 0.1.0
+    pfsense_haproxy_frontend:
+      description: Manage pfSense HAProxy frontends
+      name: pfsense_haproxy_frontend
+      namespace: ''
+      version_added: 0.2.0
+    pfsense_haproxy_frontend_server:
+      description: Manage pfSense HAProxy frontend listen addresses
+      name: pfsense_haproxy_frontend_server
+      namespace: ''
+      version_added: 0.2.0
+  netconf: {}
+  shell: {}
+  strategy: {}
+  test: {}
+  vars: {}
+version: 0.2.0
